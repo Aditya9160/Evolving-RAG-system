@@ -11,8 +11,8 @@ from ragas.metrics.collections import Faithfulness, AnswerRelevancy ,AnswerCorre
 from app import build_rag
 
 CSV_PATH ="data/evaluation/QA_dataset.csv"
-RECORDS_PATH="data/evaluation/v2_records.json"
-USE_SAVED_RECORDS=False
+RECORDS_PATH="data/evaluation/v2_4_rerank_records.json"
+USE_SAVED_RECORDS=True
 EVALUATOR_LLM = "gpt-4o-mini"
 EVALUATOR_EMBEDDING_MODEL = "text-embedding-3-small"
 
@@ -198,7 +198,10 @@ def run_evaluation():
             ]
 
             #generate answer using v1 RAG chain
-            answer = rag_chain.invoke(question)
+            answer = rag_chain.invoke({
+                "question": question,
+                "context" : retrieved_docs
+            })
 
             print(f"Answer: {answer}")
             print(f"Retrieved contexts: {len(retrieved_contexts)}")
@@ -284,6 +287,7 @@ def run_evaluation():
     evaluator_llm =llm_factory(
         EVALUATOR_LLM,
         client=openai_client,
+        max_tokens=4096,
     )
 
 
@@ -346,6 +350,7 @@ def run_evaluation():
     # --------------------------------------------------
     # Display average scores
     # --------------------------------------------------
+    print("V2.4 ReRank BASELINE EVALUATION")
 
     print("\nAverage Scores:")
 
@@ -375,13 +380,13 @@ def run_evaluation():
     )
 
     results_df.to_csv(
-        "data/evaluation/v2_results.csv",
+        "data/evaluation/v2_4_rerank_results.csv",
         index=False,
     )
 
     print(
         "\nResults saved to "
-        "data/evaluation/v2_results.csv"
+        "data/evaluation/v2_4_rerank_results.csv"
     )
 
     return results_df

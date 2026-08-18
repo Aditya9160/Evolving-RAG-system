@@ -10,7 +10,7 @@ PDF_PATH ="data/documents/blackbook.pdf"
 
 def build_rag():
     """
-    Build the complete V1 RAG Pipeline.
+    Build the complete RAG Pipeline.
     """
     # 1. load documents
     documents = load_pdf(PDF_PATH)
@@ -21,7 +21,7 @@ def build_rag():
     # 4.create retriever 
     retriever = create_retriever(vector_store)
     # 5.create rag chain 
-    rag_chain = create_rag_chain(retriever)
+    rag_chain = create_rag_chain()
 
     return rag_chain ,retriever
 
@@ -31,7 +31,7 @@ def main():
 
     rag_chain , retriever =build_rag()
 
-    print("\n V1 RAG is ready.")
+    print("\n  RAG is ready.")
     print("Type 'exit' to quit.")
 
     while True:
@@ -40,11 +40,17 @@ def main():
         if question.lower() == "exit":
             break
 
-        answer = rag_chain.invoke(question)
+        retrieved_docs = retriever.invoke(question)
+
+        answer = rag_chain.invoke({
+            "question": question,
+            "context": retrieved_docs
+        })
 
         print("\nAnswer:")
         print(answer)
 
+        print(f"\nRetrieved Documents:{len(retrieved_docs)}")
         print("\n" + "-" * 80 + "\n")
 
 

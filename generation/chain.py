@@ -1,7 +1,7 @@
 from langchain_openai import ChatOpenAI
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
-
+from langchain_core.runnables import RunnablePassthrough ,RunnableLambda
+from operator import itemgetter
 from config import CHAT_MODEL
 from generation.prompt import create_prompt
 
@@ -16,7 +16,7 @@ def format_docs(docs):
         for doc in docs
     )
 
-def create_rag_chain(retriever):
+def create_rag_chain():
     """
     Create the basic RAG chain
     """
@@ -31,8 +31,8 @@ def create_rag_chain(retriever):
 
     rag_chain = (
         {
-            "context": retriever | format_docs,
-            "question":RunnablePassthrough()
+            "context": itemgetter("context") | RunnableLambda(format_docs),
+            "question":itemgetter("question")
         }
         |prompt
         |model
