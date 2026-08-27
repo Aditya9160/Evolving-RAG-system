@@ -19,7 +19,7 @@ def build_rag():
     # 3.create vector store
     vector_store = create_vector_store(chunks)
     # 4.create retriever 
-    retriever = create_retriever(vector_store)
+    retriever = create_retriever(vector_store,chunks)
     # 5.create rag chain 
     rag_chain = create_rag_chain()
 
