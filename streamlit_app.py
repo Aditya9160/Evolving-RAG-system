@@ -1,4 +1,5 @@
 import streamlit as st
+import time
 from app import build_rag
 
 #page config
@@ -8,6 +9,10 @@ st.set_page_config(
     page_icon="📚",
     layout="wide",
 )
+
+MAX_QUESTIONS =5
+
+COOLDOWN_SECONDS =15
 
 #Build RAG system once
 
@@ -29,14 +34,27 @@ def main():
     st.caption(
         "Hybrid BM25 + Vector Retrieval with FlashRank"
     )
+    st.caption(
+        "Demo RAG system -- answers are generated from provided document."
+    )
+
+
+    #session state
+
+    if "question_count" not in st.session_state:
+        st.session_state.question_count =0
+
+    if "last_request_time" not in st.session_state:
+        st.session_state.last_request_time =0
 
     #sidebar
 
 
-    # with st.sidebar:
+    with st.sidebar:
+
 
     #     st.header("RAG Configuration")
-
+        st.info("THis demo is limited to 5 questions per session")
     #     st.write("**Chunk size:** 1000")
     #     st.write("**Chunk overlap:** 200")
     #     st.write("**Retrieval:** MMR + BM25")
@@ -44,7 +62,27 @@ def main():
     #     st.write("**ReRanker:** FlashRank")
     #     st.write("**Final Documents:** 4")
     #     st.write("**LLM:** GPT-4o-mini")
+        remaining_questions =(
+            MAX_QUESTIONS
+            - st.session_state.question_count
+        )
 
+        st.markdown(
+            f"Questions remaining : "
+            f"{remaining_questions}/{MAX_QUESTIONS}"
+        )
+
+        st.caption(
+            f"Cooldown:{COOLDOWN_SECONDS}seconds"
+        )
+
+        #clear chat
+        # if st.button("Clear Chat"):
+        #     st.session_state.messages =[]
+        #     st.session_state.question_count =0
+        #     st.session_state.last_request_time =0
+
+        #     st.rerun()
     #load RAG
 
     try:
@@ -104,6 +142,43 @@ def main():
     if not question:
         return
 
+    if (
+        st.session_state.question_count >= MAX_QUESTIONS
+    ):
+        st.warning(
+            f"You have reached the demo limit of "
+            f"{MAX_QUESTIONS} questions for this session"
+        )
+
+        st.stop()
+
+    #check cooldown
+
+    current_time =time.time()
+
+    elapsed_time =(
+        current_time - st.session_state.last_request_time
+    )
+
+    if elapsed_time < COOLDOWN_SECONDS:
+
+        remaining_seconds =int(
+            COOLDOWN_SECONDS - elapsed_time
+        )
+
+        st.warning(
+            f"Please wait"
+            f"{remaining_seconds} seconds"
+            f"before asking another question"
+        )
+
+        st.stop()
+
+
+        st.session_state.last_request_time =current_time
+
+
+
     #Display user question
 
     with st.chat_message("user"):
@@ -140,6 +215,9 @@ def main():
                     }
                 )
 
+                st.session_state.question_count +=1
+                # st.rerun()
+
                 #Display answer 
                 st.markdown(answer)
 
@@ -169,9 +247,10 @@ def main():
                     {
                         "role":"assistant",
                         "content":answer,
-                        "document":retrieved_docs,
+                        "documents":retrieved_docs,
                     }
                 )
+                st.rerun()
             except Exception as e:
                 st.error(
                     f"Error while answering :{e}"
