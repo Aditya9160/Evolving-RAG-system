@@ -1,0 +1,13 @@
+streamlit
+langchain
+langchain-community
+langchain-openai
+langchain-text-splitters
+faiss-cpu
+flashrank
+rank-bm25
+python-dotenv
+ragas
+pandas
+openai
+pypdf
