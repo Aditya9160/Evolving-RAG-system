@@ -3,3 +3,5 @@
 __pycache__/
 *.pyc
 .vscode/
+project.md
+data/documents/blackbook.pdf

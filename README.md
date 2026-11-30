@@ -108,7 +108,6 @@ Evaluation notes:
 * **Hybrid retrieval fix:** Reciprocal Rank Fusion now matches documents by their text instead of their in-memory object identity. Previously a chunk found by both vector search and BM25 was treated as two different documents, so it never received the combined score.
 * **Streamlit cooldown fix:** the time of the last question is now actually recorded, so the 15-second cooldown between questions works.
 * **Faster evaluation:** RAGAS scoring now runs several questions in parallel instead of one at a time, with live `Scored N/total` progress.
-* **`.gitignore` fix:** `.vscode/` and `blackbook.pdf` are now ignored correctly.
 
 ## Tech Stack
 
