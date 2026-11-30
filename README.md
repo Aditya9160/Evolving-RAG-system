@@ -14,7 +14,7 @@ The system uses:
 * MMR retrieval
 * BM25 hybrid search
 * FlashRank reranking
-* GPT-5.6-luna for answer generation
+* GPT-6-luna for answer generation
 * RAGAS for evaluation
 
 ## Pipeline
@@ -30,7 +30,7 @@ Hybrid Retrieval (Reciprocal Rank Fusion)
  ↓
 FlashRank Reranking (top 4)
  ↓
-GPT-5.6-luna
+GPT-6-luna
  ↓
 Answer
  ↓
@@ -94,14 +94,17 @@ python -m evaluation.eval        # run RAGAS evaluation
 
 Evaluation notes:
 
-* Set `RECORDS_PATH` in `evaluation/eval.py` to a new file name for each experiment so earlier results are not overwritten.
+* Experiment settings (`VERSION_NAME`, `RECORDS_PATH`, `RESULTS_PATH`) are at the top of `evaluation/eval.py`; give every experiment new file names so earlier results are not overwritten.
 * Set `USE_SAVED_RECORDS = True` to re-score saved answers without regenerating them.
 * `EVAL_CONCURRENCY` controls how many questions are scored in parallel (default 8); lower it if you hit OpenAI rate limits.
-* The evaluator (judge) model is kept at `gpt-4o-mini` so scores stay comparable across experiments.
+* The evaluator (judge) model is `gpt-6-luna`. Runs up to v3.3 were judged by `gpt-4o-mini` on all 40 questions, so compare new runs with the **v4.0 baseline**, not with older versions.
+* `QA_dataset.csv` has `category`, `answerable` and `source_type` columns. RAGAS scores only answerable text questions; unanswerable questions are checked for a correct "I don't know" (refusal accuracy); image-only questions are skipped.
+* Results are reported overall, per category, plus refusal accuracy and false refusals. A question that fails to score (e.g. timeout) is left out of the averages instead of crashing the run.
 
 ## Recent Changes
 
-* **Answer model:** switched from GPT-4o-mini to GPT-5.6-luna.
+* **Models:** answer model and evaluation judge are both `gpt-6-luna` (cheapest option). Reasoning models only accept default settings, so `generation/chain.py` and `evaluation/eval.py` skip temperature/top_p for them.
+* **Fairer evaluation dataset:** questions are tagged by category; unanswerable and image-only questions are no longer averaged into the RAGAS scores.
 * **Hybrid retrieval fix:** Reciprocal Rank Fusion now matches documents by their text instead of their in-memory object identity. Previously a chunk found by both vector search and BM25 was treated as two different documents, so it never received the combined score.
 * **Streamlit cooldown fix:** the time of the last question is now actually recorded, so the 15-second cooldown between questions works.
 * **Faster evaluation:** RAGAS scoring now runs several questions in parallel instead of one at a time, with live `Scored N/total` progress.

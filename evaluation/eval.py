@@ -11,9 +11,24 @@ from ragas.metrics.collections import Faithfulness, AnswerRelevancy ,AnswerCorre
 from app import build_rag
 
 CSV_PATH ="data/evaluation/QA_dataset.csv"
-RECORDS_PATH="data/evaluation/v3_3_luna_records.json"
-USE_SAVED_RECORDS=False
-EVALUATOR_LLM = "gpt-4o-mini"
+
+# --- Experiment settings: change these for every run ---
+VERSION_NAME = "v4.0 baseline (gpt-6-luna answers + gpt-6-luna judge)"
+RECORDS_PATH = "data/evaluation/v4_0_baseline_records.json"      # answers (generated or loaded)
+RESULTS_PATH = "data/evaluation/v4_0_baseline_results.csv"  # scores written here
+USE_SAVED_RECORDS = False  # True = re-score saved answers, False = generate new answers
+
+# The answer prompt tells the model to say this when the documents don't contain the answer
+REFUSAL_PHRASE = "don't know"
+METRIC_COLUMNS = [
+    "faithfulness",
+    "answer_relevancy",
+    "answer_correctness",
+    "context_precision",
+    "context_recall",
+]
+
+EVALUATOR_LLM = "gpt-6-luna"
 EVALUATOR_EMBEDDING_MODEL = "text-embedding-3-small"
 EVAL_CONCURRENCY = 8  # records scored in parallel; lower it if you hit rate limits
 
@@ -30,7 +45,15 @@ async def evaluate_records(evaluation_records, metrics):
     async def score_record(record):
         nonlocal done
         async with semaphore:
-            result = await score_one_record(record, metrics)
+            try:
+                result = await score_one_record(record, metrics)
+            except Exception as error:
+                # One failed question (e.g. a timeout) must not crash the whole run.
+                # Its scores become empty (NaN) and are left out of the averages.
+                print(f"FAILED to score: {record['user_input'][:60]} -> {error!r}", flush=True)
+                result = {"question": record["user_input"], "error": repr(error)}
+                for metric in METRIC_COLUMNS:
+                    result[metric] = float("nan")
         done += 1
         print(f"Scored {done}/{total}", flush=True)
         return result
@@ -122,286 +145,234 @@ async def score_one_record(record, metrics):
 
     return row_result
 
+def load_dataset():
+    """
+    Load the QA dataset. Older datasets without the metadata
+    columns are treated as answerable text questions.
+    """
+    df = pd.read_csv(CSV_PATH)
+
+    missing_columns = {"question", "ground_truth"} - set(df.columns)
+    if missing_columns:
+        raise ValueError(f"Missing required columns:{missing_columns}")
+
+    defaults = {"category": "uncategorized", "answerable": "yes", "source_type": "text"}
+    for column, default in defaults.items():
+        if column not in df.columns:
+            df[column] = default
+        df[column] = df[column].fillna(default).astype(str).str.strip().str.lower()
+
+    print(f"Loaded {len(df)} evaluation questions")
+    return df
+
+
 def load_evaluation_records():
 
     if not os.path.exists(RECORDS_PATH):
         raise FileNotFoundError(
             f"Saved evaluation records not found:{RECORDS_PATH}\n"
-            f"Run with USE_SAVE_RECORDS=False first" 
+            f"Run with USE_SAVED_RECORDS=False first"
         )
 
-    with open(
-        RECORDS_PATH,
-        "r",
-        encoding="utf-8"
-    ) as file:
+    with open(RECORDS_PATH, "r", encoding="utf-8") as file:
+        evaluation_records = json.load(file)
 
-        evaluation_records =json.load(file)
+    print(f"Loaded {len(evaluation_records)} saved evaluation records")
+    return evaluation_records
 
-    print(
-        f"Loaded {len(evaluation_records)}"
-        f"saved evaluation records"
-    )
+
+def generate_records(df):
+    """
+    Run every dataset question through the RAG system and save the answers.
+    """
+    rag_chain, retriever = build_rag()
+    evaluation_records = []
+
+    for i, row in df.iterrows():
+        question = row["question"]
+        print(f"\nGenerating RAG results {i+1}/{len(df)}", flush=True)
+        print(f"Question: {question}")
+
+        retrieved_docs = retriever.invoke(question)
+        answer = rag_chain.invoke({"question": question, "context": retrieved_docs})
+
+        print(f"Answer: {answer}")
+
+        evaluation_records.append({
+            "user_input": question,
+            "response": answer,
+            "retrieved_contexts": [doc.page_content for doc in retrieved_docs],
+            "reference": row["ground_truth"],
+        })
+
+    with open(RECORDS_PATH, "w", encoding="utf-8") as file:
+        json.dump(evaluation_records, file, indent=2, ensure_ascii=False)
+
+    print(f"\nEvaluation records saved to: {RECORDS_PATH}")
+    return evaluation_records
+
+
+def attach_metadata(evaluation_records, df):
+    """
+    Copy category / answerable / source_type from the dataset onto each record.
+    Records and dataset rows must be in the same order.
+    """
+    if len(evaluation_records) != len(df):
+        raise ValueError(
+            f"{len(evaluation_records)} records but {len(df)} dataset rows"
+        )
+
+    for record, (_, row) in zip(evaluation_records, df.iterrows()):
+        if record["user_input"] != row["question"]:
+            raise ValueError(
+                f"Record and dataset question do not match:\n"
+                f"{record['user_input']}\n{row['question']}"
+            )
+        record["category"] = row["category"]
+        record["answerable"] = row["answerable"]
+        record["source_type"] = row["source_type"]
 
     return evaluation_records
 
 
-def run_evaluation():
-    #-------------------------------------------------
-    #1. Load evaluation dataset
-    #-------------------------------------------------
-    if USE_SAVED_RECORDS:
-
-        evaluation_records=load_evaluation_records()
-
-    else:
+def is_refusal(response):
+    # Normalise curly apostrophes so "don’t know" also matches
+    return REFUSAL_PHRASE in response.replace("’", "'").lower()
 
 
-        df = pd.read_csv(CSV_PATH)
-
-        required_columns = {
-            "question",
-            "ground_truth"
-        }
-
-        missing_columns = required_columns -set(df.columns)
-
-        if missing_columns:
-            raise ValueError(
-                f"Missing required columns:{missing_columns}"
-            )
-
-        print(f"Loaded {len(df)} evaluation question")
-
-        # --------------------------------------------------
-        # 2. Build the existing V1 RAG system
-        # --------------------------------------------------
-        rag_chain ,retriever =build_rag()
-
-        # --------------------------------------------------
-        # 3. Run every evaluation question
-        # --------------------------------------------------
-        # questions =[]
-        # answers=[]
-        # contexts=[]
-        # ground_truths=[]
-
-        evaluation_records=[]
-
-        
-
-        for i , row in df.iterrows():
-
-            question = row["question"]
-            ground_truth = row["ground_truth"]
-
-            print(
-                f"\nGenerating RAG results {i+1}/{len(df)}"
-            )
-            print(f"Question: {question}")
-
-            #retrieve documents
-            retrieved_docs =retriever.invoke(question)
-
-            #convert docs to strings
-            retrieved_contexts =[
-                doc.page_content
-                for doc in retrieved_docs 
-            ]
-
-            #generate answer using v1 RAG chain
-            answer = rag_chain.invoke({
-                "question": question,
-                "context" : retrieved_docs
-            })
-
-            print(f"Answer: {answer}")
-            print(f"Retrieved contexts: {len(retrieved_contexts)}")
-
-
-
-            #store evaluation data
-            # questions.append(question)
-            # answers.append(answer)
-            # contexts.append(retrieved_contexts)
-            # ground_truths.append(ground_truth)
-
-            evaluation_records.append(
-                {
-                    "user_input":question,
-                    "response":answer,
-                    "retrieved_contexts":retrieved_contexts,
-                    "reference":ground_truth  
-
-                }
-            )
-
-        with open(RECORDS_PATH ,"w",encoding="utf-8") as file:
-            json.dump(
-                evaluation_records,
-                file,
-                indent=2,
-                ensure_ascii=False,
-            )
-        print(
-            f"\nEvaluation records saved to: {RECORDS_PATH}"
-        )
-
-    # --------------------------------------------------
-    # 4. Create Ragas evaluation dataset
-    # --------------------------------------------------
-    # evaluation_data ={
-    #     "user_input": questions,
-    #     "response": answers,
-    #     "retrieved_contexts":contexts,
-    #     "reference":ground_truths
-    # }
-
-
-    # print("\nEvaluation data lengths:")
-    print("\nEvaluation records ready")
-
-    print(
-        f"Evaluation records: "
-        f"{len(evaluation_records)}"
-    )
-
-    # print(
-    #     f"user_input: {len(evaluation_data['user_input'])}"
-    # )
-
-    # print(
-    #     f"response: {len(evaluation_data['response'])}"
-    # )
-
-    # print(
-    #     f"retrieved_contexts: {len(evaluation_data['retrieved_contexts'])}"
-    # )
-
-    # print(
-    #     f"reference: {len(evaluation_data['reference'])}"
-    # )
-    # dataset =Dataset.from_dict(evaluation_data)
-
-    print("\nEvaluation dataset created")
-
-    print(
-        f"Evaluation records:{len(evaluation_records)}"
-    )
-
-
-    # --------------------------------------------------
-    # 5. Run Ragas metrics
-    # --------------------------------------------------
+def create_metrics():
     print("\nCreating Ragas evaluator LLM...")
-
-    openai_client =AsyncOpenAI()
-    evaluator_llm =llm_factory(
+    evaluator_llm = llm_factory(
         EVALUATOR_LLM,
-        client=openai_client,
+        client=AsyncOpenAI(timeout=180, max_retries=5),
         max_tokens=4096,
     )
 
+    # Reasoning models (gpt-5.x, gpt-6, o-series) only accept the default
+    # temperature, no top_p, and need max_completion_tokens instead of max_tokens.
+    # RAGAS doesn't recognise names like "gpt-5.6-luna", so fix the args here.
+    if EVALUATOR_LLM.startswith(("gpt-5", "gpt-6", "o")):
+        args = evaluator_llm.model_args
+        args["max_completion_tokens"] = args.pop("max_tokens", 4096)
+        args.pop("temperature", None)
+        args.pop("top_p", None)
 
     print("Creating Ragas evaluator embeddings...")
-    embedding_client=AsyncOpenAI()
-    evaluator_embeddings= embedding_factory(
+    evaluator_embeddings = embedding_factory(
         "openai",
         model=EVALUATOR_EMBEDDING_MODEL,
-        client= embedding_client,
+        client=AsyncOpenAI(timeout=180, max_retries=5),
         interface="modern",
     )
 
-
-    metrics =[
-        Faithfulness(
-            llm=evaluator_llm
-        ),
-        AnswerRelevancy(
-            llm=evaluator_llm,
-            embeddings=evaluator_embeddings,
-        ),
-        AnswerCorrectness(
-            llm=evaluator_llm,
-            embeddings=evaluator_embeddings,
-        ),
-        ContextPrecision(
-            llm=evaluator_llm,
-        ),
-        ContextRecall(
-            llm=evaluator_llm,
-        ),
+    return [
+        Faithfulness(llm=evaluator_llm),
+        AnswerRelevancy(llm=evaluator_llm, embeddings=evaluator_embeddings),
+        AnswerCorrectness(llm=evaluator_llm, embeddings=evaluator_embeddings),
+        ContextPrecision(llm=evaluator_llm),
+        ContextRecall(llm=evaluator_llm),
     ]
 
-    
-    
-    print("\nRunning RAGAS evaluation...")
 
-    results = asyncio.run(
-    evaluate_records(
-        evaluation_records,
-        metrics,
-    )
-)
+def print_report(results_df):
+    scored = results_df[results_df["evaluation_type"] == "ragas"]
+    refusal = results_df[results_df["evaluation_type"] == "refusal"]
+    excluded = results_df[results_df["evaluation_type"] == "excluded"]
 
-
-    # --------------------------------------------------
-    # Display results
-    # --------------------------------------------------
-
-    print("\n")
-    print("=" * 70)
-    print("V3.3 Luna (RRF fix + gpt-5.6-luna) BASELINE EVALUATION")
+    print("\n" + "=" * 70)
+    print(VERSION_NAME)
     print("=" * 70)
 
-    results_df = pd.DataFrame(results)
+    failed = int(scored[METRIC_COLUMNS].isna().all(axis=1).sum())
+    if failed:
+        print(f"\nWARNING: {failed} question(s) failed to score and are left out of the averages")
 
-    print(results_df)
+    print(f"\nRAGAS scores ({len(scored)} answerable text questions):")
+    for metric in METRIC_COLUMNS:
+        print(f"  {metric:<20} {scored[metric].mean():.4f}")
+
+    print("\nScores per category:")
+    print(scored.groupby("category")[METRIC_COLUMNS].mean().round(3).to_string())
+
+    if len(refusal):
+        correct = int(refusal["refusal_correct"].sum())
+        print(
+            f"\nRefusal accuracy (unanswerable questions): "
+            f"{correct}/{len(refusal)} = {correct / len(refusal):.0%}"
+        )
+
+    # Answerable questions where the model wrongly said "I don't know"
+    false_refusals = int((scored["refusal_correct"] == False).sum())
+    print(f"False refusals on answerable questions: {false_refusals}/{len(scored)}")
+
+    if len(excluded):
+        print(
+            f"\nExcluded (answer only in an image, system reads text only): "
+            f"{len(excluded)} -> ids {excluded['id'].tolist()}"
+        )
 
 
-    # --------------------------------------------------
-    # Display average scores
-    # --------------------------------------------------
-    print("V3.3 Luna (RRF fix + gpt-5.6-luna) BASELINE EVALUATION")
+def run_evaluation():
+    df = load_dataset()
 
-    print("\nAverage Scores:")
+    if USE_SAVED_RECORDS:
+        evaluation_records = load_evaluation_records()
+    else:
+        evaluation_records = generate_records(df)
 
-    print(
-        f"Faithfulness: "
-        f"{results_df['faithfulness'].mean():.4f}"
-    )
+    evaluation_records = attach_metadata(evaluation_records, df)
 
-    print(
-        f"Answer Relevancy: "
-        f"{results_df['answer_relevancy'].mean():.4f}"
-    )
+    # Split records by how they should be evaluated:
+    #   ragas    -> answerable questions with the answer in the text
+    #   refusal  -> unanswerable questions: did the model say "I don't know"?
+    #   excluded -> answer only exists in an image the system cannot read
+    ragas_records = [
+        r for r in evaluation_records
+        if r["answerable"] == "yes" and r["source_type"] == "text"
+    ]
 
-    print(
-        f"Answer Correctness: "
-        f"{results_df['answer_correctness'].mean():.4f}"
-    )
+    metrics = create_metrics()
 
-    print(
-        f"Context Precision: "
-        f"{results_df['context_precision'].mean():.4f}"
-    )
+    print(f"\nRunning RAGAS evaluation on {len(ragas_records)} questions...")
+    ragas_results = asyncio.run(evaluate_records(ragas_records, metrics))
+    ragas_by_question = {row["question"]: row for row in ragas_results}
 
-    print(
-        f"Context Recall: "
-        f"{results_df['context_recall'].mean():.4f}"
-    )
+    rows = []
+    for i, record in enumerate(evaluation_records):
+        row = {
+            "id": df.iloc[i]["id"] if "id" in df.columns else i + 1,
+            "question": record["user_input"],
+            "answer": record["response"],
+            "reference": record["reference"],
+            "category": record["category"],
+            "answerable": record["answerable"],
+            "source_type": record["source_type"],
+        }
 
-    results_df.to_csv(
-        "data/evaluation/v3_3_luna_results.csv",
-        index=False,
-    )
+        if record["answerable"] == "no":
+            row["evaluation_type"] = "refusal"
+            row["refusal_correct"] = is_refusal(record["response"])
+        elif record["source_type"] != "text":
+            row["evaluation_type"] = "excluded"
+            row["refusal_correct"] = None
+        else:
+            row["evaluation_type"] = "ragas"
+            # True = answered (correct behaviour), False = wrongly said "I don't know"
+            row["refusal_correct"] = not is_refusal(record["response"])
+            scores = ragas_by_question[record["user_input"]]
+            for metric in METRIC_COLUMNS:
+                row[metric] = scores[metric]
 
-    print(
-        "\nResults saved to "
-        "data/evaluation/v3_3_luna_results.csv"
-    )
+        rows.append(row)
+
+    results_df = pd.DataFrame(rows)
+    print_report(results_df)
+
+    results_df.to_csv(RESULTS_PATH, index=False)
+    print(f"\nResults saved to {RESULTS_PATH}")
 
     return results_df
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     run_evaluation()

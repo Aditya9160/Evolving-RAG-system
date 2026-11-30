@@ -5,7 +5,7 @@ load_dotenv()
 
 EMBEDDING_MODEL ="text-embedding-3-small"
 
-CHAT_MODEL='gpt-5.6-luna'
+CHAT_MODEL='gpt-6-luna'
 
 
 CHUNK_SIZE= 1000

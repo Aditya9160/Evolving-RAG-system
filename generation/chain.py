@@ -23,9 +23,13 @@ def create_rag_chain():
 
     prompt= create_prompt()
 
+    # Reasoning models (gpt-5.x, gpt-6, o-series) only accept the default
+    # temperature, so don't send one for them.
+    is_reasoning_model = CHAT_MODEL.startswith(("gpt-5", "gpt-6", "o"))
+
     model =ChatOpenAI(
         model=CHAT_MODEL,
-        temperature=0
+        temperature=None if is_reasoning_model else 0
     )
 
 
