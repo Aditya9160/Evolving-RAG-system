@@ -16,7 +16,7 @@ def reciprocal_rank_fusion(vector_docs,bm25_docs,vector_weight=VECTOR_WEIGHT,bm2
     #vector retrieval contribution
 
     for rank ,doc in enumerate(vector_docs,start=1):
-        doc_id =id(doc)
+        doc_id =doc.page_content
 
         if doc_id not in documents:
             documents[doc_id] = doc
@@ -30,7 +30,7 @@ def reciprocal_rank_fusion(vector_docs,bm25_docs,vector_weight=VECTOR_WEIGHT,bm2
 
     for rank ,doc in enumerate(bm25_docs ,start=1):
 
-        doc_id =id(doc)
+        doc_id =doc.page_content
 
         if doc_id not in documents:
             documents[doc_id] = doc

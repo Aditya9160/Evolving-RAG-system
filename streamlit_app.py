@@ -174,8 +174,7 @@ def main():
 
         st.stop()
 
-
-        st.session_state.last_request_time =current_time
+    st.session_state.last_request_time =current_time
 
 
 

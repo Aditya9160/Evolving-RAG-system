@@ -11,7 +11,7 @@ from ragas.metrics.collections import Faithfulness, AnswerRelevancy ,AnswerCorre
 from app import build_rag
 
 CSV_PATH ="data/evaluation/QA_dataset.csv"
-RECORDS_PATH="data/evaluation/v3_2_hybrid_records.json"
+RECORDS_PATH="data/evaluation/v3_3_luna_records.json"
 USE_SAVED_RECORDS=False
 EVALUATOR_LLM = "gpt-4o-mini"
 EVALUATOR_EMBEDDING_MODEL = "text-embedding-3-small"
@@ -339,7 +339,7 @@ def run_evaluation():
 
     print("\n")
     print("=" * 70)
-    print("V3.2 Hybrid BASELINE EVALUATION")
+    print("V3.3 Luna (RRF fix + gpt-5.6-luna) BASELINE EVALUATION")
     print("=" * 70)
 
     results_df = pd.DataFrame(results)
@@ -350,7 +350,7 @@ def run_evaluation():
     # --------------------------------------------------
     # Display average scores
     # --------------------------------------------------
-    print("V3.2 Hybrid BASELINE EVALUATION")
+    print("V3.3 Luna (RRF fix + gpt-5.6-luna) BASELINE EVALUATION")
 
     print("\nAverage Scores:")
 
@@ -380,13 +380,13 @@ def run_evaluation():
     )
 
     results_df.to_csv(
-        "data/evaluation/v3_2_hybrid_results.csv",
+        "data/evaluation/v3_3_luna_results.csv",
         index=False,
     )
 
     print(
         "\nResults saved to "
-        "data/evaluation/v3_2_hybrid_results.csv"
+        "data/evaluation/v3_3_luna_results.csv"
     )
 
     return results_df

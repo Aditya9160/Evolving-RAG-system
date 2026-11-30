@@ -14,7 +14,7 @@ The system uses:
 * MMR retrieval
 * BM25 hybrid search
 * FlashRank reranking
-* GPT-4o-mini for answer generation
+* GPT-5.6-luna for answer generation
 * RAGAS for evaluation
 
 ## Pipeline
@@ -24,13 +24,13 @@ PDF
  ↓
 Document Loading & Chunking
  ↓
-Vector Search + BM25
+Vector Search (MMR) + BM25
  ↓
-Hybrid Retrieval
+Hybrid Retrieval (Reciprocal Rank Fusion)
  ↓
-FlashRank Reranking
+FlashRank Reranking (top 4)
  ↓
-GPT-4o-mini
+GPT-5.6-luna
  ↓
 Answer
  ↓
@@ -55,6 +55,55 @@ Each experiment was evaluated using RAGAS metrics such as:
 * Answer Correctness
 * Context Precision
 * Context Recall
+
+## Project Structure
+
+```text
+app.py               # Builds the RAG pipeline + command-line Q&A loop
+streamlit_app.py     # Streamlit chat demo (5 questions/session, 15s cooldown)
+config.py            # Models, chunking, retrieval and fusion settings
+ingestion/           # PDF loading, chunking, FAISS indexing
+retrieval/           # Hybrid retriever (MMR + BM25 + RRF) and FlashRank reranker
+generation/          # Prompt and answer-generation chain
+evaluation/eval.py   # RAGAS evaluation over data/evaluation/QA_dataset.csv
+```
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (source .venv/bin/activate on macOS/Linux)
+pip install -r requirements.txt
+```
+
+Create a `.env` file in the project root:
+
+```text
+OPENAI_API_KEY=your-key-here
+```
+
+Place the source PDF at `data/documents/blackbook.pdf`.
+
+## Usage
+
+```bash
+python app.py                    # command-line Q&A
+streamlit run streamlit_app.py   # web demo
+python -m evaluation.eval        # run RAGAS evaluation
+```
+
+Evaluation notes:
+
+* Set `RECORDS_PATH` in `evaluation/eval.py` to a new file name for each experiment so earlier results are not overwritten.
+* Set `USE_SAVED_RECORDS = True` to re-score saved answers without regenerating them.
+* The evaluator (judge) model is kept at `gpt-4o-mini` so scores stay comparable across experiments.
+
+## Recent Changes
+
+* **Answer model:** switched from GPT-4o-mini to GPT-5.6-luna.
+* **Hybrid retrieval fix:** Reciprocal Rank Fusion now matches documents by their text instead of their in-memory object identity. Previously a chunk found by both vector search and BM25 was treated as two different documents, so it never received the combined score.
+* **Streamlit cooldown fix:** the time of the last question is now actually recorded, so the 15-second cooldown between questions works.
+* **`.gitignore` fix:** `.vscode/` and `blackbook.pdf` are now ignored correctly.
 
 ## Tech Stack
 
