@@ -96,6 +96,7 @@ Evaluation notes:
 
 * Set `RECORDS_PATH` in `evaluation/eval.py` to a new file name for each experiment so earlier results are not overwritten.
 * Set `USE_SAVED_RECORDS = True` to re-score saved answers without regenerating them.
+* `EVAL_CONCURRENCY` controls how many questions are scored in parallel (default 8); lower it if you hit OpenAI rate limits.
 * The evaluator (judge) model is kept at `gpt-4o-mini` so scores stay comparable across experiments.
 
 ## Recent Changes
@@ -103,6 +104,7 @@ Evaluation notes:
 * **Answer model:** switched from GPT-4o-mini to GPT-5.6-luna.
 * **Hybrid retrieval fix:** Reciprocal Rank Fusion now matches documents by their text instead of their in-memory object identity. Previously a chunk found by both vector search and BM25 was treated as two different documents, so it never received the combined score.
 * **Streamlit cooldown fix:** the time of the last question is now actually recorded, so the 15-second cooldown between questions works.
+* **Faster evaluation:** RAGAS scoring now runs several questions in parallel instead of one at a time, with live `Scored N/total` progress.
 * **`.gitignore` fix:** `.vscode/` and `blackbook.pdf` are now ignored correctly.
 
 ## Tech Stack

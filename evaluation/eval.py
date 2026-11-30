@@ -15,100 +15,112 @@ RECORDS_PATH="data/evaluation/v3_3_luna_records.json"
 USE_SAVED_RECORDS=False
 EVALUATOR_LLM = "gpt-4o-mini"
 EVALUATOR_EMBEDDING_MODEL = "text-embedding-3-small"
+EVAL_CONCURRENCY = 8  # records scored in parallel; lower it if you hit rate limits
 
 import asyncio
 
 
 async def evaluate_records(evaluation_records, metrics):
-    results = []
+    # Score several records at the same time instead of one by one.
+    # The semaphore caps how many run at once to avoid OpenAI rate limits.
+    semaphore = asyncio.Semaphore(EVAL_CONCURRENCY)
+    total = len(evaluation_records)
+    done = 0
 
-    for i, record in enumerate(evaluation_records):
+    async def score_record(record):
+        nonlocal done
+        async with semaphore:
+            result = await score_one_record(record, metrics)
+        done += 1
+        print(f"Scored {done}/{total}", flush=True)
+        return result
 
-        print(
-            f"\nEvaluating metrics for "
-            f"{i + 1}/{len(evaluation_records)}"
-        )
-
-        
-
-        # ----------------------------------------------
-        # Faithfulness
-        # ----------------------------------------------
-
-        faithfulness_task = metrics[0].ascore(
-            user_input=record["user_input"],
-            response=record["response"],
-            retrieved_contexts=record["retrieved_contexts"],
-        )
+    # gather keeps results in the same order as evaluation_records
+    return list(await asyncio.gather(
+        *(score_record(record) for record in evaluation_records)
+    ))
 
 
-        # ----------------------------------------------
-        # Answer Relevancy
-        # ----------------------------------------------
-
-        relevancy_task = metrics[1].ascore(
-            user_input=record["user_input"],
-            response=record["response"],
-        )
-
-
-
-        # ----------------------------------------------
-        # Answer Correctness
-        # ----------------------------------------------
-
-        correctness_task =  metrics[2].ascore(
-            user_input=record["user_input"],
-            response=record["response"],
-            reference=record["reference"],
-        )
-
+async def score_one_record(record, metrics):
 
     
-        context_precision_task =  metrics[3].ascore(
-            user_input=record["user_input"],
-            reference=record["reference"],
-            retrieved_contexts=record["retrieved_contexts"],
-        )
-        
+
+    # ----------------------------------------------
+    # Faithfulness
+    # ----------------------------------------------
+
+    faithfulness_task = metrics[0].ascore(
+        user_input=record["user_input"],
+        response=record["response"],
+        retrieved_contexts=record["retrieved_contexts"],
+    )
 
 
-        context_recall_task =  metrics[4].ascore(
-            user_input=record["user_input"],
-            reference=record["reference"],
-            retrieved_contexts=record["retrieved_contexts"],
-        )
-        
-        (
-            faithfulness_result,
-            relevancy_result,
-            correctness_result,
-            context_precision_result,
-            context_recall_result,
-        ) = await asyncio.gather(
-            faithfulness_task,
-            relevancy_task,
-            correctness_task,
-            context_precision_task,
-            context_recall_task,
-        )
+    # ----------------------------------------------
+    # Answer Relevancy
+    # ----------------------------------------------
+
+    relevancy_task = metrics[1].ascore(
+        user_input=record["user_input"],
+        response=record["response"],
+    )
 
 
-        row_result = {
-            "question": record["user_input"],
-            "answer": record["response"],
-            "reference": record["reference"],
 
-            "faithfulness":faithfulness_result.value,
-            "answer_relevancy":relevancy_result.value,
-            "answer_correctness":correctness_result.value,
-            "context_precision":context_precision_result.value,
-            "context_recall":context_recall_result.value,
-        }
+    # ----------------------------------------------
+    # Answer Correctness
+    # ----------------------------------------------
 
-        results.append(row_result)
+    correctness_task =  metrics[2].ascore(
+        user_input=record["user_input"],
+        response=record["response"],
+        reference=record["reference"],
+    )
 
-    return results
+
+
+    context_precision_task =  metrics[3].ascore(
+        user_input=record["user_input"],
+        reference=record["reference"],
+        retrieved_contexts=record["retrieved_contexts"],
+    )
+    
+
+
+    context_recall_task =  metrics[4].ascore(
+        user_input=record["user_input"],
+        reference=record["reference"],
+        retrieved_contexts=record["retrieved_contexts"],
+    )
+    
+    (
+        faithfulness_result,
+        relevancy_result,
+        correctness_result,
+        context_precision_result,
+        context_recall_result,
+    ) = await asyncio.gather(
+        faithfulness_task,
+        relevancy_task,
+        correctness_task,
+        context_precision_task,
+        context_recall_task,
+    )
+
+
+    row_result = {
+        "question": record["user_input"],
+        "answer": record["response"],
+        "reference": record["reference"],
+
+        "faithfulness":faithfulness_result.value,
+        "answer_relevancy":relevancy_result.value,
+        "answer_correctness":correctness_result.value,
+        "context_precision":context_precision_result.value,
+        "context_recall":context_recall_result.value,
+    }
+
+    return row_result
 
 def load_evaluation_records():
 
