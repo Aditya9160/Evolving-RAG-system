@@ -1,11 +1,14 @@
-import streamlit as st
 import time
+
+import streamlit as st
+
 from app import build_rag
-from generation.pipeline import answer_question
 from config import SHOW_COST
+from generation.pipeline import answer_question
 from utils.cost import Usage, format_usage
 
-#page config
+MAX_QUESTIONS = 5
+COOLDOWN_SECONDS = 15
 
 st.set_page_config(
     page_title="Evolving RAG System",
@@ -13,261 +16,159 @@ st.set_page_config(
     layout="wide",
 )
 
-MAX_QUESTIONS =5
 
-COOLDOWN_SECONDS =15
-
-#Build RAG system once
+# ---------------------------------------------------------------- setup
 
 @st.cache_resource
-
 def load_rag():
-    """
-    Build the RAG pipeline once and reuse it.
-    """
-
+    """Build the RAG pipeline once and reuse it across sessions."""
     return build_rag()
 
 
-#main application
+def init_state():
+    st.session_state.setdefault("messages", [])
+    st.session_state.setdefault("question_count", 0)
+    st.session_state.setdefault("last_request_time", 0)
+    st.session_state.setdefault("session_usage", Usage())
 
-def main():
 
-    st.title("Evolving RAG System")
+# ---------------------------------------------------------------- rendering
+
+def render_header():
+    st.title("📚 Evolving RAG System")
     st.caption(
-        "Hybrid BM25 + Vector Retrieval with FlashRank"
-    )
-    st.caption(
-        "Demo RAG system -- answers are generated from provided document."
+        "Hybrid BM25 + vector retrieval with FlashRank reranking. "
+        "Answers are generated only from the provided document."
     )
 
 
-    #session state
-
-    if "question_count" not in st.session_state:
-        st.session_state.question_count =0
-
-    if "session_usage" not in st.session_state:
-        st.session_state.session_usage = Usage()
-
-    if "last_request_time" not in st.session_state:
-        st.session_state.last_request_time =0
-
-    #sidebar
-
-
+def render_sidebar():
     with st.sidebar:
+        st.header("Session")
 
-
-    #     st.header("RAG Configuration")
-        st.info("THis demo is limited to 5 questions per session")
-    #     st.write("**Chunk size:** 1000")
-    #     st.write("**Chunk overlap:** 200")
-    #     st.write("**Retrieval:** MMR + BM25")
-    #     st.write("**MMR λ:** 0.7")
-    #     st.write("**ReRanker:** FlashRank")
-    #     st.write("**Final Documents:** 4")
-    #     st.write("**LLM:** GPT-4o-mini")
-        remaining_questions =(
-            MAX_QUESTIONS
-            - st.session_state.question_count
+        remaining = MAX_QUESTIONS - st.session_state.question_count
+        st.progress(
+            remaining / MAX_QUESTIONS,
+            text=f"Questions remaining: {remaining}/{MAX_QUESTIONS}",
         )
+        st.caption(f"Cooldown between questions: {COOLDOWN_SECONDS} seconds")
 
-        st.markdown(
-            f"Questions remaining : "
-            f"{remaining_questions}/{MAX_QUESTIONS}"
-        )
-
-        st.caption(
-            f"Cooldown:{COOLDOWN_SECONDS}seconds"
-        )
-
-        # developer-only (SHOW_COST=1): running cost of this session
-        if SHOW_COST:
-            st.divider()
-            st.caption("Dev: session cost")
-            st.write(format_usage(st.session_state.session_usage))
-
-        #clear chat memory (question limit is NOT reset)
-        if st.button("Clear Chat"):
-            st.session_state.messages =[]
+        # Clearing chat resets memory only; the question limit stays.
+        if st.button("Clear chat", use_container_width=True):
+            st.session_state.messages = []
             st.rerun()
-    #load RAG
 
-    try:
-        rag_chain ,retriever =load_rag()
+        if SHOW_COST:  # developer-only, set SHOW_COST=1 in .env
+            st.divider()
+            st.subheader("Developer")
+            st.metric("Session cost", f"${st.session_state.session_usage.cost:.5f}")
+            st.caption(format_usage(st.session_state.session_usage))
 
-    except Exception as e:
-        st.error(
-            f"Failed to initiate RAG system: {e}"
-        )
-        st.stop()
-
-    #chat history
-
-    if "messages" not in st.session_state:
-        st.session_state.messages =[]
+        st.divider()
+        st.caption("This is a demo, limited to 5 questions per session.")
 
 
-    #Display previous messages 
+def render_sources(documents):
+    if not documents:
+        return
+    with st.expander(f"Sources ({len(documents)} retrieved passages)"):
+        for i, doc in enumerate(documents, start=1):
+            page = doc.metadata.get("page", "N/A")
+            st.markdown(f"**Passage {i} · page {page}**")
+            st.write(doc.page_content)
+            if i < len(documents):
+                st.divider()
 
+
+def render_message(message):
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+        if message["role"] != "assistant":
+            return
+        render_sources(message.get("documents", []))
+        if SHOW_COST and message.get("usage"):
+            st.caption(f"Cost: {format_usage(message['usage'])}")
+
+
+def render_history():
+    if not st.session_state.messages:
+        st.info("Ask a question about the document to get started.")
     for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
+        render_message(message)
 
-            st.markdown(message["content"])
 
-            if SHOW_COST and message.get("usage"):
-                st.caption(f"Cost: {format_usage(message['usage'])}")
+# ---------------------------------------------------------------- chat flow
 
-            #show sources for assistant messages
-            if message["role"] == "assistant":
-                documents =message.get(
-                    "documents",[]
-                )
+def limit_error():
+    """Return a reason the question can't be asked right now, or None."""
+    if st.session_state.question_count >= MAX_QUESTIONS:
+        return f"You have reached the demo limit of {MAX_QUESTIONS} questions for this session."
 
-                if documents:
-                    with st.expander(
-                        f"Retrieved documents ({len(documents)})"
-                    ):
+    elapsed = time.time() - st.session_state.last_request_time
+    if elapsed < COOLDOWN_SECONDS:
+        wait = int(COOLDOWN_SECONDS - elapsed) + 1
+        return f"Please wait {wait} seconds before asking another question."
 
-                        for i ,doc in enumerate(documents ,start=1):
+    return None
 
-                            page =doc.metadata.get(
-                                "page",
-                                "N/A"
-                            )
 
-                            st.markdown(
-                                f"**Document {i} --"
-                                f"Page {page}**"
-                            )
-
-                            st.write(
-                                doc.page_content
-                            )
-
-    #user input
-    question =st.chat_input(
-        "Ask a question about the document...."
-    )
-
-    if not question:
+def handle_question(question, rag_chain, retriever):
+    error = limit_error()
+    if error:
+        st.warning(error)
         return
 
-    if (
-        st.session_state.question_count >= MAX_QUESTIONS
-    ):
-        st.warning(
-            f"You have reached the demo limit of "
-            f"{MAX_QUESTIONS} questions for this session"
-        )
-
-        st.stop()
-
-    #check cooldown
-
-    current_time =time.time()
-
-    elapsed_time =(
-        current_time - st.session_state.last_request_time
-    )
-
-    if elapsed_time < COOLDOWN_SECONDS:
-
-        remaining_seconds =int(
-            COOLDOWN_SECONDS - elapsed_time
-        )
-
-        st.warning(
-            f"Please wait"
-            f"{remaining_seconds} seconds"
-            f"before asking another question"
-        )
-
-        st.stop()
-
-    st.session_state.last_request_time =current_time
-
-
-
-    #Display user question
+    st.session_state.last_request_time = time.time()
 
     with st.chat_message("user"):
         st.markdown(question)
 
-    #memory: everything said before this question
-    history =list(st.session_state.messages)
+    # Memory: everything said before this question.
+    history = list(st.session_state.messages)
 
-    #save user message
+    with st.chat_message("assistant"):
+        with st.spinner("Searching and generating answer..."):
+            try:
+                result = answer_question(rag_chain, retriever, question, history)
+            except Exception as e:
+                # Nothing is saved, so history stays in question/answer pairs.
+                st.error(f"Error while answering: {e}")
+                return
+
+    st.session_state.question_count += 1
+    st.session_state.session_usage += result.usage
+    st.session_state.messages.append({"role": "user", "content": question})
     st.session_state.messages.append(
         {
-            "role":"user",
-            "content": question,
+            "role": "assistant",
+            "content": result.answer,
+            "documents": result.documents,
+            "usage": result.usage,
         }
     )
+    # Redraw so the answer, sources and sidebar counters all show fresh values.
+    st.rerun()
 
-    #Retrieve + Generate
-    with st.chat_message("assistant"):
 
-        with st.spinner(
-            "Searching and generating answer..."
-        ):
+# ---------------------------------------------------------------- app
 
-            try:
-                #Retrieve + generate, using chat memory
+def main():
+    init_state()
+    render_header()
+    render_sidebar()
 
-                result = answer_question(
-                    rag_chain,
-                    retriever,
-                    question,
-                    history,
-                )
-                answer = result.answer
-                retrieved_docs = result.documents
+    try:
+        rag_chain, retriever = load_rag()
+    except Exception as e:
+        st.error(f"Failed to initiate RAG system: {e}")
+        st.stop()
 
-                st.session_state.question_count +=1
-                st.session_state.session_usage += result.usage
-                # st.rerun()
+    render_history()
 
-                #Display answer 
-                st.markdown(answer)
+    question = st.chat_input("Ask a question about the document...")
+    if question:
+        handle_question(question, rag_chain, retriever)
 
-                #Display retrieved documents
-                with st.expander(
-                    f"Retrieved documents"
-                    f"({len(retrieved_docs)})"
-                ):
-                    for i, doc in enumerate(retrieved_docs,start=1):
-
-                        page =doc.metadata.get(
-                            "page",
-                            "N/A"
-                        )
-
-                        st.markdown(
-                            f"**Document {i}--"
-                            f"Page {page}**"
-                        )
-
-                        st.write(
-                            doc.page_content
-                        )
-
-                #save assistant response
-                st.session_state.messages.append(
-                    {
-                        "role":"assistant",
-                        "content":answer,
-                        "documents":retrieved_docs,
-                        "usage":result.usage,
-                    }
-                )
-                st.rerun()
-            except Exception as e:
-                st.error(
-                    f"Error while answering :{e}"
-                )
 
 if __name__ == "__main__":
     main()
-
