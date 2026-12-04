@@ -2,6 +2,8 @@ import streamlit as st
 import time
 from app import build_rag
 from generation.pipeline import answer_question
+from config import SHOW_COST
+from utils.cost import Usage, format_usage
 
 #page config
 
@@ -45,6 +47,9 @@ def main():
     if "question_count" not in st.session_state:
         st.session_state.question_count =0
 
+    if "session_usage" not in st.session_state:
+        st.session_state.session_usage = Usage()
+
     if "last_request_time" not in st.session_state:
         st.session_state.last_request_time =0
 
@@ -77,6 +82,12 @@ def main():
             f"Cooldown:{COOLDOWN_SECONDS}seconds"
         )
 
+        # developer-only (SHOW_COST=1): running cost of this session
+        if SHOW_COST:
+            st.divider()
+            st.caption("Dev: session cost")
+            st.write(format_usage(st.session_state.session_usage))
+
         #clear chat memory (question limit is NOT reset)
         if st.button("Clear Chat"):
             st.session_state.messages =[]
@@ -104,6 +115,9 @@ def main():
         with st.chat_message(message["role"]):
 
             st.markdown(message["content"])
+
+            if SHOW_COST and message.get("usage"):
+                st.caption(f"Cost: {format_usage(message['usage'])}")
 
             #show sources for assistant messages
             if message["role"] == "assistant":
@@ -212,6 +226,7 @@ def main():
                 retrieved_docs = result.documents
 
                 st.session_state.question_count +=1
+                st.session_state.session_usage += result.usage
                 # st.rerun()
 
                 #Display answer 
@@ -244,6 +259,7 @@ def main():
                         "role":"assistant",
                         "content":answer,
                         "documents":retrieved_docs,
+                        "usage":result.usage,
                     }
                 )
                 st.rerun()

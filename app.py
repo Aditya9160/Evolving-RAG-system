@@ -4,6 +4,7 @@ from ingestion.indexer import create_vector_store
 from retrieval.retriever import create_retriever
 from generation.chain import create_rag_chain
 from generation.pipeline import answer_question
+from utils.cost import Usage, format_usage
 
 
 PDF_PATH ="data/documents/blackbook.pdf"
@@ -36,6 +37,7 @@ def main():
     print("Type 'exit' to quit.")
 
     history = []
+    session_usage = Usage()
 
     while True:
         question = input("Question: ")
@@ -45,6 +47,7 @@ def main():
 
         result = answer_question(rag_chain, retriever, question, history)
 
+        session_usage += result.usage
         history.append({"role": "user", "content": question})
         history.append({"role": "assistant", "content": result.answer})
 
@@ -52,6 +55,7 @@ def main():
         print(result.answer)
 
         print(f"\nRetrieved Documents:{len(result.documents)}")
+        print(f"Cost: {format_usage(result.usage)} | session: ${session_usage.cost:.5f}")
         print("\n" + "-" * 80 + "\n")
 
 

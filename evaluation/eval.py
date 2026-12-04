@@ -9,6 +9,7 @@ from ragas.embeddings.base import embedding_factory
 from ragas.metrics.collections import Faithfulness, AnswerRelevancy ,AnswerCorrectness ,ContextRecall ,ContextPrecision
 
 from app import build_rag
+from utils.cost import Usage, message_text, usage_from_message, format_usage
 
 CSV_PATH ="data/evaluation/QA_dataset.csv"
 
@@ -187,6 +188,7 @@ def generate_records(df):
     """
     rag_chain, retriever = build_rag()
     evaluation_records = []
+    total_usage = Usage()
 
     for i, row in df.iterrows():
         question = row["question"]
@@ -194,7 +196,10 @@ def generate_records(df):
         print(f"Question: {question}")
 
         retrieved_docs = retriever.invoke(question)
-        answer = rag_chain.invoke({"question": question, "context": retrieved_docs})
+        message = rag_chain.invoke({"question": question, "context": retrieved_docs})
+        answer = message_text(message)
+        usage = usage_from_message(message)
+        total_usage += usage
 
         print(f"Answer: {answer}")
 
@@ -203,12 +208,19 @@ def generate_records(df):
             "response": answer,
             "retrieved_contexts": [doc.page_content for doc in retrieved_docs],
             "reference": row["ground_truth"],
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "cost_usd": usage.cost,
         })
 
     with open(RECORDS_PATH, "w", encoding="utf-8") as file:
         json.dump(evaluation_records, file, indent=2, ensure_ascii=False)
 
     print(f"\nEvaluation records saved to: {RECORDS_PATH}")
+    print(
+        f"Answer generation cost: {format_usage(total_usage)}, "
+        f"avg ${total_usage.cost / len(df):.5f}/question"
+    )
     return evaluation_records
 
 

@@ -1,5 +1,4 @@
 from langchain_openai import ChatOpenAI
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough ,RunnableLambda
 from operator import itemgetter
 from config import CHAT_MODEL
@@ -43,8 +42,7 @@ def create_rag_chain():
             ),
         }
         |prompt
-        |model
-        |StrOutputParser()
+        |model  # returns the AIMessage: callers read .content and .usage_metadata
     )
 
     return rag_chain

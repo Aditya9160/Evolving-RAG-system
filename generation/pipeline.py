@@ -1,12 +1,14 @@
 from dataclasses import dataclass, field
 
 from config import MEMORY_TURNS, MAX_HISTORY_CHARS_PER_MSG
+from utils.cost import Usage, message_text, usage_from_message
 
 
 @dataclass
 class AnswerResult:
     answer: str
     documents: list = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
 
 
 def format_history(messages, turns=MEMORY_TURNS, max_chars=MAX_HISTORY_CHARS_PER_MSG):
@@ -47,7 +49,7 @@ def answer_question(rag_chain, retriever, question, history=None):
 
     documents = retriever.invoke(build_search_query(question, history))
 
-    answer = rag_chain.invoke(
+    message = rag_chain.invoke(
         {
             "question": question,
             "context": documents,
@@ -55,4 +57,8 @@ def answer_question(rag_chain, retriever, question, history=None):
         }
     )
 
-    return AnswerResult(answer=answer, documents=documents)
+    return AnswerResult(
+        answer=message_text(message),
+        documents=documents,
+        usage=usage_from_message(message),
+    )
