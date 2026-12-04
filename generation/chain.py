@@ -36,7 +36,11 @@ def create_rag_chain():
     rag_chain = (
         {
             "context": itemgetter("context") | RunnableLambda(format_docs),
-            "question":itemgetter("question")
+            "question":itemgetter("question"),
+            # optional: callers without memory (e.g. eval) can omit it
+            "chat_history": RunnableLambda(
+                lambda x: x.get("chat_history") or "None"
+            ),
         }
         |prompt
         |model

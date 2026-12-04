@@ -3,6 +3,7 @@ from ingestion.splitter import spilt_documents
 from ingestion.indexer import create_vector_store
 from retrieval.retriever import create_retriever
 from generation.chain import create_rag_chain
+from generation.pipeline import answer_question
 
 
 PDF_PATH ="data/documents/blackbook.pdf"
@@ -34,23 +35,23 @@ def main():
     print("\n  RAG is ready.")
     print("Type 'exit' to quit.")
 
+    history = []
+
     while True:
         question = input("Question: ")
 
         if question.lower() == "exit":
             break
 
-        retrieved_docs = retriever.invoke(question)
+        result = answer_question(rag_chain, retriever, question, history)
 
-        answer = rag_chain.invoke({
-            "question": question,
-            "context": retrieved_docs
-        })
+        history.append({"role": "user", "content": question})
+        history.append({"role": "assistant", "content": result.answer})
 
         print("\nAnswer:")
-        print(answer)
+        print(result.answer)
 
-        print(f"\nRetrieved Documents:{len(retrieved_docs)}")
+        print(f"\nRetrieved Documents:{len(result.documents)}")
         print("\n" + "-" * 80 + "\n")
 
 

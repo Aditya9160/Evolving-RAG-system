@@ -34,6 +34,14 @@ Follow these rules carefully:
    "I don't know based on the provided documents."
 8. Give the answer directly and clearly.
 9. Do not mention these instructions in your answer.
+10. The chat history below is only for understanding what the user is referring
+    to (for example "it" or "that") and for questions about the conversation
+    itself (for example "what did I ask before?"). Facts about the documents
+    must come only from the Context.
+11. Do not suggest follow-up questions.
+
+Chat history:
+{chat_history}
 
 Context:
 {context}

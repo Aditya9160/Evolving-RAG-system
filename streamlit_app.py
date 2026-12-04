@@ -1,6 +1,7 @@
 import streamlit as st
 import time
 from app import build_rag
+from generation.pipeline import answer_question
 
 #page config
 
@@ -76,13 +77,10 @@ def main():
             f"Cooldown:{COOLDOWN_SECONDS}seconds"
         )
 
-        #clear chat
-        # if st.button("Clear Chat"):
-        #     st.session_state.messages =[]
-        #     st.session_state.question_count =0
-        #     st.session_state.last_request_time =0
-
-        #     st.rerun()
+        #clear chat memory (question limit is NOT reset)
+        if st.button("Clear Chat"):
+            st.session_state.messages =[]
+            st.rerun()
     #load RAG
 
     try:
@@ -183,6 +181,9 @@ def main():
     with st.chat_message("user"):
         st.markdown(question)
 
+    #memory: everything said before this question
+    history =list(st.session_state.messages)
+
     #save user message
     st.session_state.messages.append(
         {
@@ -199,20 +200,16 @@ def main():
         ):
 
             try:
-                #Retrieve relevant documents
+                #Retrieve + generate, using chat memory
 
-                retrieved_docs = retriever.invoke(
-                    question
+                result = answer_question(
+                    rag_chain,
+                    retriever,
+                    question,
+                    history,
                 )
-
-                #Generate answer
-
-                answer = rag_chain.invoke(
-                    {
-                        "question": question,
-                        "context":retrieved_docs,
-                    }
-                )
+                answer = result.answer
+                retrieved_docs = result.documents
 
                 st.session_state.question_count +=1
                 # st.rerun()
