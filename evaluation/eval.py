@@ -14,9 +14,9 @@ from utils.cost import Usage, message_text, usage_from_message, format_usage
 CSV_PATH ="data/evaluation/QA_dataset.csv"
 
 # --- Experiment settings: change these for every run ---
-VERSION_NAME = "v4.0 baseline (gpt-6-luna answers + gpt-6-luna judge)"
-RECORDS_PATH = "data/evaluation/v4_0_baseline_records.json"      # answers (generated or loaded)
-RESULTS_PATH = "data/evaluation/v4_0_baseline_results.csv"  # scores written here
+VERSION_NAME = "v4.0.1 baseline recheck after chat memory (gpt-6-luna answers + gpt-6-luna judge)"
+RECORDS_PATH = "data/evaluation/v4_0_1_recheck_records.json"      # answers (generated or loaded)
+RESULTS_PATH = "data/evaluation/v4_0_1_recheck_results.csv"  # scores written here
 USE_SAVED_RECORDS = False  # True = re-score saved answers, False = generate new answers
 
 # The answer prompt tells the model to say this when the documents don't contain the answer
