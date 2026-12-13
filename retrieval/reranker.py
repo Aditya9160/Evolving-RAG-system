@@ -1,12 +1,18 @@
-from flashrank import Ranker ,RerankRequest
+import logging
+import threading
 
-from config import RERANKER_MODEL ,TOP_K
+from flashrank import Ranker, RerankRequest
+
+from config import RERANKER_MODEL, TOP_K
+
+logger = logging.getLogger(__name__)
+
 
 class FlashRankReranker:
     def __init__(self):
-        print(f"Loading reranker:{RERANKER_MODEL}")
+        logger.info("Loading reranker: %s", RERANKER_MODEL)
 
-        self.ranker =Ranker(
+        self.ranker = Ranker(
             model_name=RERANKER_MODEL
         )
 
@@ -19,29 +25,44 @@ class FlashRankReranker:
         if not documents:
             return []
 
-        passages =[
+        passages = [
             {
-                "id" : index,
+                "id": index,
                 "text": doc.page_content,
             }
-            for index , doc in enumerate(documents)
+            for index, doc in enumerate(documents)
         ]
 
-        rerank_request =RerankRequest(
+        rerank_request = RerankRequest(
             query=query,
             passages=passages
         )
 
-        results= self.ranker.rerank(rerank_request)
+        results = self.ranker.rerank(rerank_request)
 
-        #FlashRank returns passages sorted by relevance.
-        top_results =results[:TOP_K]
+        # FlashRank returns passages sorted by relevance.
+        top_results = results[:TOP_K]
 
-        #Convert the ranked passages back to 
-        #the original LangChain Documents.
-        ranked_documents=[
+        # Convert the ranked passages back to the original LangChain Documents.
+        ranked_documents = [
             documents[result["id"]]
             for result in top_results
         ]
 
         return ranked_documents
+
+
+_shared_reranker = None
+_shared_lock = threading.Lock()
+
+
+def get_reranker():
+    """
+    One reranker for the whole process. Loading the model takes a few
+    seconds, so every retriever (default PDF and each upload) shares it.
+    """
+    global _shared_reranker
+    with _shared_lock:
+        if _shared_reranker is None:
+            _shared_reranker = FlashRankReranker()
+        return _shared_reranker

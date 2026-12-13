@@ -1,12 +1,15 @@
 import hashlib
 import json
+import logging
 import os
 
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.vectorstores import FAISS
 
-from config import EMBEDDING_MODEL, CHUNK_SIZE, CHUNK_OVERLAP, INDEX_DIR, OPENAI_TIMEOUT, OPENAI_MAX_RETRIES
+from config import EMBEDDING_MODEL, CHUNK_SIZE, CHUNK_OVERLAP, OPENAI_TIMEOUT, OPENAI_MAX_RETRIES
 from utils.cost import estimate_embedding_cost
+
+logger = logging.getLogger(__name__)
 
 FINGERPRINT_FILE = "fingerprint.json"
 
@@ -19,17 +22,19 @@ def create_embeddings():
     )
 
 
-def create_vector_store(chunks):
+def create_vector_store(chunks, embeddings=None):
     """
-    Create embeddings for chunks and store them in FAISS
+    Create embeddings for chunks and store them in FAISS (costs money).
     """
     vector_store = FAISS.from_documents(
         documents=chunks,
-        embedding=create_embeddings(),
+        embedding=embeddings or create_embeddings(),
     )
 
     tokens, cost = estimate_embedding_cost(chunks)
-    print(f"FAISS vector store created (indexing ~{tokens:,} tokens, ~${cost:.5f})")
+    logger.info(
+        "FAISS index built: %d chunks, ~%s tokens, ~$%.5f", len(chunks), f"{tokens:,}", cost
+    )
 
     return vector_store
 
@@ -49,11 +54,12 @@ def index_fingerprint(pdf_path):
     }
 
 
-def load_or_create_vector_store(chunks, pdf_path, index_dir=INDEX_DIR):
+def load_or_create_vector_store(chunks, pdf_path, index_dir, embeddings=None):
     """
     Load the saved FAISS index if it was built from this exact PDF and these
     settings; otherwise embed the chunks (costs money) and save the index.
     """
+    embeddings = embeddings or create_embeddings()
     fingerprint = index_fingerprint(pdf_path)
     fingerprint_path = os.path.join(index_dir, FINGERPRINT_FILE)
 
@@ -64,17 +70,17 @@ def load_or_create_vector_store(chunks, pdf_path, index_dir=INDEX_DIR):
             # The index files are pickled; only load ones this app wrote itself.
             vector_store = FAISS.load_local(
                 index_dir,
-                create_embeddings(),
+                embeddings,
                 allow_dangerous_deserialization=True,
             )
-            print(f"Loaded saved FAISS index from {index_dir} (no embedding cost)")
+            logger.info("Loaded saved FAISS index from %s (no embedding cost)", index_dir)
             return vector_store
-        print("PDF or index settings changed, rebuilding the FAISS index")
+        logger.info("PDF or index settings changed, rebuilding the FAISS index")
 
-    vector_store = create_vector_store(chunks)
+    vector_store = create_vector_store(chunks, embeddings)
     vector_store.save_local(index_dir)
     # Written last, so a half-saved index is never treated as valid.
     with open(fingerprint_path, "w", encoding="utf-8") as file:
         json.dump(fingerprint, file, indent=2)
-    print(f"Saved FAISS index to {index_dir}")
+    logger.info("Saved FAISS index to %s", index_dir)
     return vector_store

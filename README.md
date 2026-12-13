@@ -4,7 +4,7 @@ A learning-focused Retrieval-Augmented Generation (RAG) project built to systema
 
 ## Overview
 
-This project explores how different RAG techniques affect the quality of answers generated from a PDF knowledge base.
+Upload any text-based PDF and ask questions about it; answers come only from your document. Behind the chat, the project explores how different RAG techniques affect answer quality, measuring every change with RAGAS.
 
 The system uses:
 
@@ -39,7 +39,7 @@ RAGAS Evaluation
 
 ## Latest Evaluation Results
 
-**Version v4.0.1** (December 2026): `gpt-6-luna` answers each question and the RAGAS judge scores it. The test set has 40 questions: 34 answerable text questions are scored, 4 questions the document can't answer test whether the system says "I don't know", and 2 image-only questions are skipped because the system reads text only.
+**Version v4.0.1** (December 2026): measured on a fixed evaluation document (a 32-page project report) so every experiment is compared on the same questions. `gpt-6-luna` answers each question and the RAGAS judge scores it. The test set has 40 questions: 34 answerable text questions are scored, 4 questions the document can't answer test whether the system says "I don't know", and 2 image-only questions are skipped because the system reads text only.
 
 | Metric | Score | What it means |
 |---|---|---|
@@ -92,13 +92,15 @@ Each experiment was evaluated using RAGAS metrics such as:
 ## Project Structure
 
 ```text
-app.py               # Builds the RAG pipeline + command-line Q&A loop
-streamlit_app.py     # Streamlit chat demo (5 questions/session, 10/day per IP, 15s cooldown)
+app.py               # Builds the RAG pipeline + command-line Q&A (python app.py my.pdf)
+streamlit_app.py     # Streamlit chat: upload a PDF and ask questions about it (limits below)
 config.py            # Models, chunking, retrieval and fusion settings
-ingestion/           # PDF loading, chunking, FAISS indexing (saved to data/indexes/)
+ingestion/           # PDF loading, chunking, FAISS indexing, upload checks
 retrieval/           # Hybrid retriever (MMR + BM25 + RRF) and FlashRank reranker
 generation/          # Prompt and answer-generation chain
+utils/               # Cost tracking, usage limits, error messages, logging setup
 evaluation/eval.py   # RAGAS evaluation over data/evaluation/QA_dataset.csv
+tests/               # pytest tests (offline: fake embeddings and a fake LLM, no API cost)
 ```
 
 ## Setup
@@ -115,15 +117,28 @@ Create a `.env` file in the project root:
 OPENAI_API_KEY=your-key-here
 ```
 
-Place the source PDF at `data/documents/blackbook.pdf`.
+To run the evaluation, place the evaluation PDF at `data/documents/blackbook.pdf` (the question set in `data/evaluation/QA_dataset.csv` is written for it). The app itself does not need it.
 
 ## Usage
 
 ```bash
-python app.py                    # command-line Q&A
+python app.py path/to/your.pdf   # command-line Q&A about a PDF
 streamlit run streamlit_app.py   # web demo
 python -m evaluation.eval        # run RAGAS evaluation
+python -m pytest                 # run the tests (no OpenAI calls, free)
 ```
+
+Logs go to the console and to `logs/app.log` (one line per question with latency, tokens and cost; uploads; errors). Set `LOG_LEVEL=DEBUG` in `.env` to also log which pages each retrieval step found.
+
+### Uploading a PDF
+
+In the Streamlit app, upload a PDF from the sidebar and press **Use this PDF**. The chat stays disabled until a PDF is uploaded, then answers only from your file. You can replace it with a different PDF later (this starts a new chat).
+
+* Up to **20 MB** and **300 pages**; text-based PDFs only (scanned or password-protected PDFs are rejected with a clear message).
+* **3 uploads per day** per visitor. A file that fails the checks does not use up an upload.
+* Your PDF is indexed in memory for your session only. It is never saved to disk.
+* Questions are limited to 5 per session and 10 per day, with a 15-second cooldown.
+* **Costs are shown:** each answer shows what that question cost (answer model tokens plus embedding the search query), the sidebar shows the session total, and the cost of indexing your PDF is shown after upload. Set `SHOW_COST=0` in `.env` to hide costs.
 
 Evaluation notes:
 
@@ -134,9 +149,33 @@ Evaluation notes:
 * `QA_dataset.csv` has `category`, `answerable` and `source_type` columns. RAGAS scores only answerable text questions; unanswerable questions are checked for a correct "I don't know" (refusal accuracy); image-only questions are skipped.
 * Results are reported overall, per category, plus refusal accuracy and false refusals. A question that fails to score (e.g. timeout) is left out of the averages instead of crashing the run.
 
+## Project Progress
+
+**Done**
+
+- [x] RAG pipeline: hybrid BM25 + vector retrieval, RRF fusion, FlashRank reranking
+- [x] RAGAS evaluation with a categorised 40-question test set (baseline v4.0.1)
+- [x] Streamlit chat with in-session memory for follow-up questions
+- [x] Upload your own PDF (20 MB / 300 pages, 3 uploads per day)
+- [x] Cost per question, PDF indexing cost and session total shown to users
+- [x] Production basics: usage limits that survive a refresh, timeouts and retries, friendly error messages, pinned dependencies
+- [x] Logging (console + file) and 39 offline tests
+
+**Next**
+
+- [ ] Evaluation experiments: v4.1 retrieve more passages (Top-K 4 → 6) to fix list questions; v4.2 prompt tweak for fuller answers
+- [ ] Small eval gate: a 10-question RAGAS run before merging changes
+- [ ] Docker + public deployment, and CI (lint and tests on every push)
+- [ ] 👍/👎 feedback on answers to collect real evaluation data
+- [ ] Later: user accounts, saved PDFs and memory across visits
+
 ## Recent Changes
 
-* **Saved index:** the FAISS index is saved to `data/indexes/default/` and loaded on startup, so the PDF is no longer re-embedded on every restart. It is rebuilt only when the PDF, embedding model or chunk settings change.
+* **Upload your own PDF:** the app now works on any PDF a user uploads (20 MB / 300 pages max, 3 uploads per day per visitor, session-only index). The built-in sample document was removed from the app and is used only for evaluation.
+* **Logging:** `print` statements replaced with logging to the console and `logs/app.log`, including per-question latency, tokens and cost.
+* **Cost shown to users:** every answer shows its cost and token count; the sidebar shows the session total and PDF indexing cost.
+* **Tests:** 39 offline pytest tests cover chunking, rank fusion, cost math, usage limits, error messages, upload checks, index caching and a full question with a fake LLM.
+* **Saved evaluation index:** the evaluation document's FAISS index is saved to `data/indexes/eval/` and reused between runs; it is rebuilt only when the PDF, embedding model or chunk settings change.
 * **Friendlier errors:** OpenAI calls have a 60 s timeout and 3 automatic retries; if they still fail, users see a short "please try again" message and the full error goes to the server log.
 * **Usage limits that survive a refresh:** besides the 5-per-session cap, the Streamlit demo now limits each IP address to 10 questions a day and all users to 200 a day (`config.py`). Also set a monthly spend cap in the OpenAI dashboard.
 * **Pinned dependencies:** `requirements.txt` lists exact versions.

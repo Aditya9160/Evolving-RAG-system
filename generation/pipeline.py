@@ -1,7 +1,11 @@
+import logging
+import time
 from dataclasses import dataclass, field
 
 from config import MEMORY_TURNS, MAX_HISTORY_CHARS_PER_MSG
-from utils.cost import Usage, message_text, usage_from_message
+from utils.cost import Usage, message_text, usage_from_message, query_embedding_cost
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -46,19 +50,42 @@ def answer_question(rag_chain, retriever, question, history=None):
     `history` is a list of {"role": "user"|"assistant", "content": str}.
     """
     history = history or []
+    start = time.perf_counter()
 
-    documents = retriever.invoke(build_search_query(question, history))
+    search_query = build_search_query(question, history)
+    try:
+        documents = retriever.invoke(search_query)
 
-    message = rag_chain.invoke(
-        {
-            "question": question,
-            "context": documents,
-            "chat_history": format_history(history),
-        }
-    )
+        message = rag_chain.invoke(
+            {
+                "question": question,
+                "context": documents,
+                "chat_history": format_history(history),
+            }
+        )
+    except Exception:
+        logger.exception(
+            "Question failed after %.2fs: %r", time.perf_counter() - start, question[:200]
+        )
+        raise
 
-    return AnswerResult(
+    # Full cost of this question: the answer model's tokens plus embedding
+    # the search query for vector search (tiny, but part of the real bill).
+    usage = usage_from_message(message)
+    usage.cost += query_embedding_cost(search_query)
+
+    result = AnswerResult(
         answer=message_text(message),
         documents=documents,
-        usage=usage_from_message(message),
+        usage=usage,
     )
+    logger.info(
+        "Answered in %.2fs | %d docs | %d in / %d out tokens | $%.5f | question=%r",
+        time.perf_counter() - start,
+        len(documents),
+        result.usage.input_tokens,
+        result.usage.output_tokens,
+        result.usage.cost,
+        question[:200],
+    )
+    return result

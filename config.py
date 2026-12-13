@@ -26,8 +26,11 @@ RRF_K=60
 
 RERANKER_MODEL= "ms-marco-MiniLM-L-12-v2"
 
-# Saved FAISS index for the default PDF (rebuilt only when the PDF or settings change)
-INDEX_DIR = "data/indexes/default"
+# Evaluation document: the RAGAS question set (data/evaluation/QA_dataset.csv)
+# is written for this PDF. It is used only by evaluation/eval.py, never by the
+# app. Its FAISS index is saved and rebuilt only when the PDF or settings change.
+EVAL_PDF_PATH = "data/documents/blackbook.pdf"
+EVAL_INDEX_DIR = "data/indexes/eval"
 
 # OpenAI calls: seconds before giving up, and automatic retries
 # (the client backs off between retries on timeouts and rate limits)
@@ -38,6 +41,18 @@ OPENAI_MAX_RETRIES = 3
 # so refreshing the page does not reset them (a server restart does).
 QUESTIONS_PER_IP_PER_DAY = 10
 QUESTIONS_PER_DAY_TOTAL = 200
+
+# User PDF upload (Streamlit). Uploaded PDFs are indexed for that browser
+# session only and never saved to disk.
+MAX_UPLOAD_MB = 20               # keep in sync with .streamlit/config.toml maxUploadSize
+MAX_UPLOAD_PAGES = 300
+UPLOADS_PER_IP_PER_DAY = 3
+UPLOADS_PER_DAY_TOTAL = 50       # caps total embedding spend from uploads
+MIN_PDF_TEXT_CHARS = 200         # less extractable text than this = probably a scanned PDF
+
+# Logging: console + logs/app.log. Set LOG_LEVEL=DEBUG in .env for retrieval details.
+LOG_DIR = "logs"
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 # Chat memory
 MEMORY_TURNS = 4                 # previous question/answer pairs sent to the model
@@ -52,5 +67,6 @@ EMBEDDING_PRICES = {
     "text-embedding-3-small": 0.02,
 }
 
-# Developer-only: set SHOW_COST=1 in .env to show cost in the Streamlit app.
-SHOW_COST = os.getenv("SHOW_COST", "0") == "1"  
+# Users see the cost of each answer, of indexing their PDF, and the session
+# total in the Streamlit app. Set SHOW_COST=0 in .env to hide it.
+SHOW_COST = os.getenv("SHOW_COST", "1") == "1"  

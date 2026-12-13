@@ -9,6 +9,8 @@ from ragas.embeddings.base import embedding_factory
 from ragas.metrics.collections import Faithfulness, AnswerRelevancy ,AnswerCorrectness ,ContextRecall ,ContextPrecision
 
 from app import build_rag
+from config import EVAL_PDF_PATH, EVAL_INDEX_DIR
+from utils.logging_setup import setup_logging
 from utils.cost import Usage, message_text, usage_from_message, format_usage
 
 CSV_PATH ="data/evaluation/QA_dataset.csv"
@@ -186,7 +188,7 @@ def generate_records(df):
     """
     Run every dataset question through the RAG system and save the answers.
     """
-    rag_chain, retriever = build_rag()
+    rag_chain, retriever = build_rag(EVAL_PDF_PATH, EVAL_INDEX_DIR)
     evaluation_records = []
     total_usage = Usage()
 
@@ -325,6 +327,7 @@ def print_report(results_df):
 
 
 def run_evaluation():
+    setup_logging()
     df = load_dataset()
 
     if USE_SAVED_RECORDS:

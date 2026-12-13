@@ -1,38 +1,54 @@
+import argparse
+
 from ingestion.loader import load_pdf
 from ingestion.splitter import spilt_documents
-from ingestion.indexer import load_or_create_vector_store
+from ingestion.indexer import load_or_create_vector_store, create_vector_store
 from retrieval.retriever import create_retriever
 from generation.chain import create_rag_chain
 from generation.pipeline import answer_question
-from utils.cost import Usage, format_usage
+from utils.cost import Usage, format_usage, estimate_embedding_cost
 from utils.errors import friendly_error
+from utils.logging_setup import setup_logging
 
 
-PDF_PATH ="data/documents/blackbook.pdf"
-
-
-def build_rag():
+def build_retriever_for_documents(documents):
     """
-    Build the complete RAG Pipeline.
+    Retriever for a user's uploaded PDF. The index is kept in memory only
+    (never saved to disk), so it disappears when the browser session ends.
+    Returns (retriever, chunk count, indexing Usage).
     """
-    # 1. load documents
-    documents = load_pdf(PDF_PATH)
-    # 2. split documents
-    chunks =spilt_documents(documents)
-    # 3.load the saved vector store, or embed and save it (only when the PDF changes)
-    vector_store = load_or_create_vector_store(chunks, PDF_PATH)
-    # 4.create retriever 
-    retriever = create_retriever(vector_store,chunks)
-    # 5.create rag chain 
+    chunks = spilt_documents(documents)
+    vector_store = create_vector_store(chunks)
+    tokens, cost = estimate_embedding_cost(chunks)
+    return create_retriever(vector_store, chunks), len(chunks), Usage(tokens, 0, cost)
+
+
+def build_rag(pdf_path, index_dir=None):
+    """
+    Build the complete RAG pipeline for one PDF on disk.
+    With `index_dir`, the FAISS index is saved there and reused until the PDF
+    changes (used by the evaluation); without it, the index is in memory only.
+    """
+    documents = load_pdf(pdf_path)
+    chunks = spilt_documents(documents)
+    if index_dir:
+        vector_store = load_or_create_vector_store(chunks, pdf_path, index_dir)
+    else:
+        vector_store = create_vector_store(chunks)
+    retriever = create_retriever(vector_store, chunks)
     rag_chain = create_rag_chain()
 
-    return rag_chain ,retriever
-
+    return rag_chain, retriever
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Ask questions about a PDF from the command line.")
+    parser.add_argument("pdf", help="path to the PDF to ask questions about")
+    args = parser.parse_args()
 
-    rag_chain , retriever =build_rag()
+    setup_logging()
+
+    rag_chain, retriever = build_rag(args.pdf)
 
     print("\n  RAG is ready.")
     print("Type 'exit' to quit.")
@@ -64,8 +80,5 @@ def main():
         print("\n" + "-" * 80 + "\n")
 
 
-if __name__ =="__main__":
-
+if __name__ == "__main__":
     main()
-
-    

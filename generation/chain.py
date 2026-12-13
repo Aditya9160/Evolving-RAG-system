@@ -15,18 +15,13 @@ def format_docs(docs):
         for doc in docs
     )
 
-def create_rag_chain():
-    """
-    Create the basic RAG chain
-    """
-
-    prompt= create_prompt()
-
+def create_chat_model():
+    """The OpenAI chat model with timeout and retries."""
     # Reasoning models (gpt-5.x, gpt-6, o-series) only accept the default
     # temperature, so don't send one for them.
     is_reasoning_model = CHAT_MODEL.startswith(("gpt-5", "gpt-6", "o"))
 
-    model =ChatOpenAI(
+    return ChatOpenAI(
         model=CHAT_MODEL,
         temperature=None if is_reasoning_model else 0,
         # Give up after OPENAI_TIMEOUT seconds; retry timeouts and rate limits
@@ -35,6 +30,15 @@ def create_rag_chain():
         max_retries=OPENAI_MAX_RETRIES,
     )
 
+
+def create_rag_chain(model=None):
+    """
+    Create the basic RAG chain. `model` defaults to the OpenAI chat model;
+    tests pass a fake one.
+    """
+
+    prompt= create_prompt()
+    model = model or create_chat_model()
 
     rag_chain = (
         {

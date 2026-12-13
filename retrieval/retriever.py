@@ -1,8 +1,12 @@
+import logging
+
 from langchain_core.runnables import RunnableLambda
-from retrieval.reranker import FlashRankReranker
+from retrieval.reranker import get_reranker
 from langchain_community.retrievers import BM25Retriever
 
 from config import RETRIEVAL_K ,MMR_LAMBDA ,BM25_K ,VECTOR_WEIGHT ,BM25_WEIGHT ,RRF_K
+
+logger = logging.getLogger(__name__)
 
 def reciprocal_rank_fusion(vector_docs,bm25_docs,vector_weight=VECTOR_WEIGHT,bm25_weight=BM25_WEIGHT,rrf_k=RRF_K):
     """
@@ -50,7 +54,7 @@ def reciprocal_rank_fusion(vector_docs,bm25_docs,vector_weight=VECTOR_WEIGHT,bm2
     return [documents[doc_id] for doc_id in ranked_ids]
 
 
-def create_retriever(vector_store ,chunks):
+def create_retriever(vector_store, chunks, reranker=None):
     """
     Create a hybrid retriever from the vector store.
             MMR vector search
@@ -63,68 +67,35 @@ def create_retriever(vector_store ,chunks):
                     ↓
               final documents
     """
-    #vector retriever
-
-    vector_retriever =vector_store.as_retriever(
+    # vector retriever
+    vector_retriever = vector_store.as_retriever(
         search_type="mmr",
         search_kwargs={
-            "k":RETRIEVAL_K,
-            "lambda_mult":MMR_LAMBDA
-        }
+            "k": RETRIEVAL_K,
+            "lambda_mult": MMR_LAMBDA,
+        },
     )
-    #BM25 retriever
 
-    bm25_retriever =BM25Retriever.from_documents(
-        chunks
-    )
-    bm25_retriever.k =BM25_K
+    # BM25 retriever
+    bm25_retriever = BM25Retriever.from_documents(chunks)
+    bm25_retriever.k = BM25_K
 
-    #flash reranker
-    reranker =FlashRankReranker()
+    # FlashRank reranker (shared across retrievers unless one is passed in)
+    reranker = reranker or get_reranker()
+
+    def pages(docs):
+        return [doc.metadata.get("page", "N/A") for doc in docs]
 
     def retrieve_and_rerank(question):
+        vector_docs = vector_retriever.invoke(question)
+        bm25_docs = bm25_retriever.invoke(question)
+        hybrid_docs = reciprocal_rank_fusion(vector_docs, bm25_docs)
+        ranked_documents = reranker.rerank(question, hybrid_docs)
 
-        vector_docs =vector_retriever.invoke(question)
-
-        print(
-            f"Vector candidates :{len(vector_docs)}"
-        )
-        print("\n--- VECTOR RESULTS ---")
-
-        for i, doc in enumerate(vector_docs, start=1):
-            print(
-            f"{i}. "
-            f"Page={doc.metadata.get('page', 'N/A')}"
-        )
-            
-        bm25_docs =bm25_retriever.invoke(question)
-
-        print(
-            f"BM25 candidates :{len(bm25_docs)}"
-        )
-        print("\n--- BM25 RESULTS ---")
-
-        for i, doc in enumerate(bm25_docs, start=1):
-            print(
-            f"{i}. "
-            f"Page={doc.metadata.get('page', 'N/A')}"
-        )   
-
-        hybrid_docs =reciprocal_rank_fusion(vector_docs, bm25_docs)
-
-        print(
-            f"Hybrid unique candidates:"
-            f"{len(hybrid_docs)}"
-        )
-
-
-        ranked_documents =reranker.rerank(
-            question,
-            hybrid_docs,
-        )
-
-        print(
-            f"Final documents:{len(ranked_documents)}"
+        logger.debug(
+            "Retrieval: vector pages %s | BM25 pages %s | %d unique after RRF | final pages %s",
+            pages(vector_docs), pages(bm25_docs), len(hybrid_docs), pages(ranked_documents),
         )
         return ranked_documents
+
     return RunnableLambda(retrieve_and_rerank)

@@ -57,11 +57,27 @@ def estimate_embedding_cost(chunks, model=EMBEDDING_MODEL):
     One-time indexing cost. Counts tokens with tiktoken, so it is an
     estimate (OpenAI bills its own count). Returns (tokens, cost in USD).
     """
+    tokens = sum(count_embedding_tokens(chunk.page_content) for chunk in chunks)
+    return tokens, tokens * EMBEDDING_PRICES[model] / 1_000_000
+
+
+def count_embedding_tokens(text):
     import tiktoken
 
     encoding = tiktoken.get_encoding("cl100k_base")  # used by text-embedding-3-*
-    tokens = sum(len(encoding.encode(chunk.page_content)) for chunk in chunks)
-    return tokens, tokens * EMBEDDING_PRICES[model] / 1_000_000
+    return len(encoding.encode(text))
+
+
+def query_embedding_cost(query, model=EMBEDDING_MODEL):
+    """Cost in USD of embedding one search query (vector search does this per question)."""
+    return count_embedding_tokens(query) * EMBEDDING_PRICES[model] / 1_000_000
+
+
+def format_cost(cost):
+    """Dollar amount for users; tiny non-zero costs don't show as $0.00000."""
+    if 0 < cost < 0.00001:
+        return "< $0.00001"
+    return f"${cost:.5f}"
 
 
 def format_usage(usage):
