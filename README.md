@@ -37,6 +37,39 @@ Answer
 RAGAS Evaluation
 ```
 
+## Latest Evaluation Results
+
+**Version v4.0.1** (December 2026): `gpt-6-luna` answers each question and the RAGAS judge scores it. The test set has 40 questions: 34 answerable text questions are scored, 4 questions the document can't answer test whether the system says "I don't know", and 2 image-only questions are skipped because the system reads text only.
+
+| Metric | Score | What it means |
+|---|---|---|
+| Faithfulness | **0.93** | The answer sticks to the retrieved text (no made-up facts) |
+| Answer Relevancy | **0.72** | The answer addresses the question that was asked |
+| Answer Correctness | **0.72** | The answer matches the reference answer |
+| Context Precision | **0.92** | The retrieved passages are on-topic |
+| Context Recall | **0.88** | The retrieved passages contain the facts needed |
+| Refusal accuracy | **4 / 4** | Says "I don't know" when the document has no answer |
+| False refusals | **2 / 34** | Answerable questions it wrongly refused |
+
+Scores range from 0 to 1 (higher is better). The judge model has some randomness, so differences of about ±0.02 between runs are noise.
+
+<details>
+<summary>Scores per question type</summary>
+
+| Category | Faithfulness | Relevancy | Correctness | Ctx Precision | Ctx Recall |
+|---|---|---|---|---|---|
+| Compare | 0.95 | 0.70 | 0.72 | 0.97 | 0.92 |
+| Explain | 0.89 | 0.65 | 0.76 | 0.98 | 0.94 |
+| Fact | 0.88 | 0.79 | 0.77 | 0.98 | 1.00 |
+| List | 0.96 | 0.70 | 0.64 | 0.71 | 0.78 |
+| Paraphrase | 1.00 | 0.77 | 0.71 | 1.00 | 0.73 |
+
+</details>
+
+**Known weak spot:** questions that ask for a list. When a list is split across chunks, only part of it is retrieved, so the system either gives a partial list or refuses (the 2 false refusals are both list questions). Retrieving more passages (Top-K 4 → 6) is the next planned experiment.
+
+Full per-question results: [`data/evaluation/v4_0_1_recheck_results.csv`](data/evaluation/v4_0_1_recheck_results.csv)
+
 ## Experiments
 
 The project was improved incrementally by changing one component at a time, including:
