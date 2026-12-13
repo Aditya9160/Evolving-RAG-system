@@ -1,7 +1,7 @@
 from langchain_openai import ChatOpenAI
 from langchain_core.runnables import RunnablePassthrough ,RunnableLambda
 from operator import itemgetter
-from config import CHAT_MODEL
+from config import CHAT_MODEL, OPENAI_TIMEOUT, OPENAI_MAX_RETRIES
 from generation.prompt import create_prompt
 
 
@@ -28,7 +28,11 @@ def create_rag_chain():
 
     model =ChatOpenAI(
         model=CHAT_MODEL,
-        temperature=None if is_reasoning_model else 0
+        temperature=None if is_reasoning_model else 0,
+        # Give up after OPENAI_TIMEOUT seconds; retry timeouts and rate limits
+        # with backoff before the error reaches the user.
+        timeout=OPENAI_TIMEOUT,
+        max_retries=OPENAI_MAX_RETRIES,
     )
 
 

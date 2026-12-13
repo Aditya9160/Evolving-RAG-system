@@ -1,11 +1,14 @@
 import time
+import traceback
 
 import streamlit as st
 
 from app import build_rag
-from config import SHOW_COST
+from config import SHOW_COST, QUESTIONS_PER_IP_PER_DAY, QUESTIONS_PER_DAY_TOTAL
 from generation.pipeline import answer_question
 from utils.cost import Usage, format_usage
+from utils.errors import friendly_error
+from utils.limits import shared_limiter
 
 MAX_QUESTIONS = 5
 COOLDOWN_SECONDS = 15
@@ -23,6 +26,24 @@ st.set_page_config(
 def load_rag():
     """Build the RAG pipeline once and reuse it across sessions."""
     return build_rag()
+
+
+def get_limiter():
+    """One limiter shared by every session, so a page refresh can't reset it."""
+    return shared_limiter(QUESTIONS_PER_IP_PER_DAY, QUESTIONS_PER_DAY_TOTAL)
+
+
+def visitor_id():
+    """
+    The visitor's IP address. Behind a hosting proxy the real IP is the first
+    entry of X-Forwarded-For; running locally there is no IP, so all local
+    sessions share one "local" bucket.
+    """
+    forwarded = st.context.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    ip = st.context.ip_address
+    return ip if isinstance(ip, str) and ip else "local"
 
 
 def init_state():
@@ -46,10 +67,14 @@ def render_sidebar():
     with st.sidebar:
         st.header("Session")
 
-        remaining = MAX_QUESTIONS - st.session_state.question_count
+        # Whichever limit runs out first: this session's, or today's for this visitor.
+        remaining = min(
+            MAX_QUESTIONS - st.session_state.question_count,
+            get_limiter().remaining(visitor_id()),
+        )
         st.progress(
             remaining / MAX_QUESTIONS,
-            text=f"Questions remaining: {remaining}/{MAX_QUESTIONS}",
+            text=f"Questions remaining: {remaining}",
         )
         st.caption(f"Cooldown between questions: {COOLDOWN_SECONDS} seconds")
 
@@ -65,7 +90,10 @@ def render_sidebar():
             st.caption(format_usage(st.session_state.session_usage))
 
         st.divider()
-        st.caption("This is a demo, limited to 5 questions per session.")
+        st.caption(
+            f"This is a demo, limited to {MAX_QUESTIONS} questions per session "
+            f"and {QUESTIONS_PER_IP_PER_DAY} per day."
+        )
 
 
 def render_sources(documents):
@@ -113,7 +141,7 @@ def limit_error():
 
 
 def handle_question(question, rag_chain, retriever):
-    error = limit_error()
+    error = limit_error() or get_limiter().try_consume(visitor_id())
     if error:
         st.warning(error)
         return
@@ -131,8 +159,10 @@ def handle_question(question, rag_chain, retriever):
             try:
                 result = answer_question(rag_chain, retriever, question, history)
             except Exception as e:
+                # Full details go to the server log; the user gets a short message.
                 # Nothing is saved, so history stays in question/answer pairs.
-                st.error(f"Error while answering: {e}")
+                traceback.print_exc()
+                st.error(friendly_error(e))
                 return
 
     st.session_state.question_count += 1
@@ -159,8 +189,9 @@ def main():
 
     try:
         rag_chain, retriever = load_rag()
-    except Exception as e:
-        st.error(f"Failed to initiate RAG system: {e}")
+    except Exception:
+        traceback.print_exc()
+        st.error("The app could not start. Please try again in a few minutes.")
         st.stop()
 
     render_history()

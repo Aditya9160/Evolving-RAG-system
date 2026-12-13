@@ -5,3 +5,4 @@ __pycache__/
 .vscode/
 project.md
 data/documents/blackbook.pdf
+data/indexes/
